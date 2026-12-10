@@ -17,6 +17,7 @@ declare const html2canvas: any;
 interface AdminChatViewerProps {
   adminUser: UserProfile;
   viewedUser: UserProfile;
+  targetUser?: Contact;
   onBack: () => void;
 }
 
@@ -111,7 +112,7 @@ const AdminMessageBubble: React.FC<{
       if (msg.gameResult?.result === 'draw') {
         resultText = "The Tic-Tac-Toe game was a draw.";
       } else {
-        resultText = `@${msg.gameResult.winnerUsername} won the Tic-Tac-Toe game!`;
+        resultText = `@${msg.gameResult?.winnerUsername || 'Someone'} won the Tic-Tac-Toe game!`;
       }
       return (
         <div className="flex justify-center my-3">
@@ -149,9 +150,9 @@ const AdminMessageBubble: React.FC<{
     >
       <div
         className={`max-w-xs md:max-w-md lg:max-w-lg px-2 py-1 rounded-lg shadow-sm relative ${isFlagged ? 'ring-2 ring-red-500 bg-red-50 dark:bg-red-900/20' :
-            isFromViewedUser
-              ? (messageBubbleColor ? 'text-white' : 'bg-green-100 dark:bg-green-800 text-gray-800 dark:text-gray-100')
-              : (receivedMessageBubbleColor ? 'text-white' : 'bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100')
+          isFromViewedUser
+            ? (messageBubbleColor ? 'text-white' : 'bg-green-100 dark:bg-green-800 text-gray-800 dark:text-gray-100')
+            : (receivedMessageBubbleColor ? 'text-white' : 'bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100')
           }`}
         style={
           !isFlagged ? (
@@ -168,7 +169,7 @@ const AdminMessageBubble: React.FC<{
         )}
         {msg.replyTo && (
           <button
-            onClick={() => onScrollToMessage(msg.replyTo.messageId)}
+            onClick={() => msg.replyTo && onScrollToMessage(msg.replyTo.messageId)}
             aria-label={`Replying to: ${msg.replyTo.text}`}
             className="mb-1 px-2 py-1 w-full text-left border-l-2 border-green-500 dark:border-green-400 bg-black/5 dark:bg-white/5 rounded-md cursor-pointer"
           >
@@ -217,8 +218,14 @@ const AdminMessageBubble: React.FC<{
 };
 
 
-const AdminChatViewer: React.FC<AdminChatViewerProps> = ({ adminUser, viewedUser, onBack }) => {
-  const [selectedChatPartner, setSelectedChatPartner] = useState<Contact | null>(null);
+const AdminChatViewer: React.FC<AdminChatViewerProps> = ({ adminUser, viewedUser, targetUser, onBack }) => {
+  const [selectedChatPartner, setSelectedChatPartner] = useState<Contact | null>(targetUser || null);
+
+  useEffect(() => {
+    if (targetUser) {
+      setSelectedChatPartner(targetUser);
+    }
+  }, [targetUser]);
 
   if (selectedChatPartner) {
     return (
@@ -318,7 +325,9 @@ const AdminChatThread: React.FC<AdminChatThreadProps> = ({ adminUser, viewedUser
     // FIX: Use compat version of onValue.
     const unsubscribe = messagesRef.on('value', (snapshot) => {
       const data = snapshot.val() || {};
-      const messageList: Message[] = Object.keys(data).map(key => ({ ...data[key], id: key }));
+      const messageList: Message[] = Object.keys(data)
+        .map(key => ({ ...data[key], id: key }))
+        .sort((a, b) => (a.ts || 0) - (b.ts || 0));
       setMessages(messageList);
       setIsLoading(false);
     });
@@ -471,6 +480,7 @@ const AdminChatThread: React.FC<AdminChatThreadProps> = ({ adminUser, viewedUser
 
     const originalHeight = chatContainer.style.height;
     const originalOverflow = chatContainer.style.overflow;
+    let exportHeader: HTMLDivElement | null = null;
 
     try {
       setCaptureStatus('Preparing for capture...');
@@ -480,13 +490,19 @@ const AdminChatThread: React.FC<AdminChatThreadProps> = ({ adminUser, viewedUser
       chatContainer.style.overflow = 'visible';
       chatContainer.scrollTop = 0;
 
-      const exportHeader = document.createElement('div');
+      exportHeader = document.createElement('div');
       exportHeader.className = 'p-4 bg-gray-200 dark:bg-gray-800 text-gray-800 dark:text-gray-100 flex flex-col items-center border-b-2 border-gray-300 dark:border-gray-700 pb-4 mb-4';
-      exportHeader.innerHTML = `
-          <h2 class="text-xl font-bold text-center" style="word-break: break-word;">Chat between @${viewedUser.username} and @${chatPartner.username}</h2>
-          <p class="text-sm text-gray-500 dark:text-gray-400">Chat History</p>
-          <p class="text-xs text-gray-400 dark:text-gray-300 mt-1">Exported by Admin on ${new Date().toLocaleString()}</p>
-      `;
+      const titleEl = document.createElement('h2');
+      titleEl.className = 'text-xl font-bold text-center';
+      titleEl.style.wordBreak = 'break-word';
+      titleEl.textContent = `Chat between @${viewedUser.username} and @${chatPartner.username}`;
+      const subEl = document.createElement('p');
+      subEl.className = 'text-sm text-gray-500 dark:text-gray-400';
+      subEl.textContent = 'Chat History';
+      const metaEl = document.createElement('p');
+      metaEl.className = 'text-xs text-gray-400 dark:text-gray-300 mt-1';
+      metaEl.textContent = `Exported by Admin on ${new Date().toLocaleString()}`;
+      exportHeader.append(titleEl, subEl, metaEl);
       chatContainer.prepend(exportHeader);
 
       setCaptureStatus('Generating high-quality image...');
@@ -532,16 +548,14 @@ const AdminChatThread: React.FC<AdminChatThreadProps> = ({ adminUser, viewedUser
         await new Promise(resolve => setTimeout(resolve, 100));
         alert('The image saved in folder.');
       }
-
-      exportHeader.remove();
-      chatContainer.style.height = originalHeight;
-      chatContainer.style.overflow = originalOverflow;
-      chatContainer.classList.remove('hide-scrollbar-for-capture');
-
     } catch (error) {
       console.error("Failed to capture chat:", error);
       alert("Sorry, something went wrong while capturing the chat.");
     } finally {
+      exportHeader?.remove();
+      chatContainer.style.height = originalHeight;
+      chatContainer.style.overflow = originalOverflow;
+      chatContainer.classList.remove('hide-scrollbar-for-capture');
       setIsCapturing(false);
       setCaptureStatus('');
       setFilteredMessagesForCapture(null);
@@ -561,12 +575,12 @@ const AdminChatThread: React.FC<AdminChatThreadProps> = ({ adminUser, viewedUser
   const handleStartCapture = (startDate: string, endDate: string) => {
     setIsDateModalOpen(false);
 
-    const start = new Date(startDate);
-    start.setHours(0, 0, 0, 0); // Start of the selected day
-    const end = new Date(endDate);
-    end.setHours(23, 59, 59, 999); // End of the selected day
+    const [sy, sm, sd] = startDate.split('-').map(Number);
+    const [ey, em, ed] = endDate.split('-').map(Number);
+    const startTs = new Date(sy, sm - 1, sd, 0, 0, 0, 0).getTime();
+    const endTs = new Date(ey, em - 1, ed, 23, 59, 59, 999).getTime();
 
-    const filtered = messages.filter(msg => msg.ts >= start.getTime() && msg.ts <= end.getTime());
+    const filtered = messages.filter(msg => msg.ts >= startTs && msg.ts <= endTs);
 
     if (filtered.length === 0) {
       alert("No messages found in the selected date range.");
@@ -706,7 +720,7 @@ const Modal: React.FC<React.PropsWithChildren<{ title: string, onClose: () => vo
     const lastElement = focusableElements[focusableElements.length - 1];
 
     const handleTabKeyPress = (event: KeyboardEvent) => {
-      if (event.key === 'Tab') {
+      if (event.key === 'Tab' && firstElement && lastElement) {
         if (event.shiftKey) { // Shift+Tab
           if (document.activeElement === firstElement) {
             lastElement.focus();
@@ -741,8 +755,16 @@ const Modal: React.FC<React.PropsWithChildren<{ title: string, onClose: () => vo
   );
 };
 
+const getLocalDateInputValue = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
 const DateRangeModal: React.FC<{ onClose: () => void; onCapture: (start: string, end: string) => void; }> = ({ onClose, onCapture }) => {
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalDateInputValue();
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
   const [error, setError] = useState('');

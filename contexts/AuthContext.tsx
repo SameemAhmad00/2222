@@ -17,29 +17,43 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({ children }
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = auth.onAuthStateChanged(async (user) => {
-      if (user) {
-        setUser(user);
-        const profileRef = db.ref(`users/${user.uid}`);
-        profileRef.on('value', (snapshot) => {
+    let profileRef: firebase.database.Reference | null = null;
+    let profileListener: ((snapshot: firebase.database.DataSnapshot) => void) | null = null;
+
+    const detachProfileListener = () => {
+      if (profileRef && profileListener) {
+        profileRef.off('value', profileListener);
+      }
+      profileRef = null;
+      profileListener = null;
+    };
+
+    const unsubscribe = auth.onAuthStateChanged(async (currentUser) => {
+      detachProfileListener();
+
+      if (currentUser) {
+        setUser(currentUser);
+        profileRef = db.ref(`users/${currentUser.uid}`);
+        profileListener = (snapshot) => {
           const profileData = snapshot.val();
           if (profileData) {
-            setProfile({ ...profileData, uid: user.uid });
+            setProfile({ ...profileData, uid: currentUser.uid });
           } else {
             // Create a profile if it doesn't exist
             const newProfile: UserProfile = {
-              uid: user.uid,
-              name: user.displayName || 'Anonymous',
-              username: user.email?.split('@')[0] || `user_${user.uid.substring(0, 5)}`,
-              email: user.email || '',
-              photoURL: user.photoURL || '',
+              uid: currentUser.uid,
+              name: currentUser.displayName || 'Anonymous',
+              username: currentUser.email?.split('@')[0] || `user_${currentUser.uid.substring(0, 5)}`,
+              email: currentUser.email || '',
+              photoURL: currentUser.photoURL || '',
               createdAt: firebase.database.ServerValue.TIMESTAMP as any,
             };
-            profileRef.set(newProfile);
+            profileRef?.set(newProfile);
             setProfile(newProfile);
           }
           setLoading(false);
-        });
+        };
+        profileRef.on('value', profileListener);
       } else {
         setUser(null);
         setProfile(null);
@@ -47,7 +61,10 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({ children }
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      detachProfileListener();
+      unsubscribe();
+    };
   }, []);
 
   return (

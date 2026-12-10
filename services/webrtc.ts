@@ -35,7 +35,11 @@ export const startOutgoingCall = async (
     const callTimestamp = firebase.database.ServerValue.TIMESTAMP;
     const callerLogRef = db.ref(`callLogs/${user.uid}`).push();
     callerLogRef.set({
-        partner: { uid: partner.uid, username: partner.username, photoURL: partner.photoURL || null },
+        partner: {
+          uid: partner.uid,
+          username: partner.username,
+          ...(partner.photoURL ? { photoURL: partner.photoURL } : {}),
+        },
         type,
         direction: 'outgoing',
         ts: callTimestamp,
@@ -47,7 +51,7 @@ export const startOutgoingCall = async (
     stream.getTracks().forEach(track => pcRef.current?.addTrack(track, stream));
 
     pcRef.current.ontrack = (event) => {
-      setRemoteStream(event.streams[0]);
+      setRemoteStream(event.streams[0] || new MediaStream([event.track]));
     };
 
     const unsubscribers = setupCallListeners(callId, newActiveCall, db, pcRef, cleanup);
@@ -59,8 +63,8 @@ export const startOutgoingCall = async (
       type,
       from: user.uid,
       fromUsername: profile.username,
-      fromPhotoURL: profile.photoURL || null,
-      offer,
+      ...(profile.photoURL ? { fromPhotoURL: profile.photoURL } : {}),
+      offer: { type: offer.type, sdp: offer.sdp },
       ts: firebase.database.ServerValue.TIMESTAMP as any,
     };
     await db.ref(`calls/${partner.uid}/${callId}`).set(callPayload);
@@ -92,7 +96,11 @@ export const acceptIncomingCall = async (
 
     const newActiveCall: ActiveCall = { 
       id: incomingCall.id, 
-      partner: { uid: incomingCall.from, username: incomingCall.fromUsername, photoURL: incomingCall.fromPhotoURL || null },
+      partner: {
+        uid: incomingCall.from,
+        username: incomingCall.fromUsername,
+        ...(incomingCall.fromPhotoURL ? { photoURL: incomingCall.fromPhotoURL } : {}),
+      },
       type: incomingCall.type, 
       role: 'callee', 
       status: 'connecting' 
@@ -101,7 +109,11 @@ export const acceptIncomingCall = async (
     // Log the incoming call for the current user upon accepting.
     const callTimestamp = firebase.database.ServerValue.TIMESTAMP;
     db.ref(`callLogs/${user.uid}`).push().set({
-        partner: { uid: incomingCall.from, username: incomingCall.fromUsername, photoURL: incomingCall.fromPhotoURL || null },
+        partner: {
+          uid: incomingCall.from,
+          username: incomingCall.fromUsername,
+          ...(incomingCall.fromPhotoURL ? { photoURL: incomingCall.fromPhotoURL } : {}),
+        },
         type: incomingCall.type,
         direction: 'incoming',
         ts: callTimestamp,
@@ -111,7 +123,7 @@ export const acceptIncomingCall = async (
     stream.getTracks().forEach(track => pcRef.current?.addTrack(track, stream));
 
     pcRef.current.ontrack = (event) => {
-      setRemoteStream(event.streams[0]);
+      setRemoteStream(event.streams[0] || new MediaStream([event.track]));
     };
     
     const unsubscribers = setupCallListeners(incomingCall.id, newActiveCall, db, pcRef, cleanup);
@@ -120,7 +132,10 @@ export const acceptIncomingCall = async (
     const answer = await pcRef.current.createAnswer();
     await pcRef.current.setLocalDescription(answer);
 
-    await db.ref(`calls/${user.uid}/${incomingCall.id}/answer`).set(answer);
+    await db.ref(`calls/${user.uid}/${incomingCall.id}/answer`).set({
+      type: answer.type,
+      sdp: answer.sdp,
+    });
 
     return { activeCall: newActiveCall, unsubscribers };
     
@@ -245,7 +260,14 @@ export const endCall = (
   user: User | null,
   db: Database,
 ) => {
-  pcRef.current?.close();
+  const pc = pcRef.current;
+  if (pc) {
+    pc.onconnectionstatechange = null;
+    pc.onicecandidate = null;
+    pc.ontrack = null;
+    pc.onsignalingstatechange = null;
+    pc.close();
+  }
   pcRef.current = null;
   localStream?.getTracks().forEach(track => track.stop());
   

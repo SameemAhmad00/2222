@@ -8,12 +8,13 @@ import type { UserProfile, EnrichedContact } from '../types';
 import { BackIcon, ShieldCheckIcon, CancelIcon, CheckIcon, MailIcon, AtSymbolIcon, UserIcon, EyeIcon, PencilIcon, TrashIcon, MessageCircleIcon } from './Icons';
 import Avatar from './Avatar';
 import { formatPresenceTimestamp, formatTime } from '../utils/format';
+import type { NavigationState } from '../App';
 
 interface AdminUserDetailProps {
   currentUserProfile: UserProfile;
   viewedUser: UserProfile;
   onBack: () => void;
-  onNavigate: (state: any) => void;
+  onNavigate: (state: NavigationState) => void;
 }
 
 const ConfirmationModal: React.FC<{
@@ -82,7 +83,7 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
     isOpen: false,
     title: '',
     message: '',
-    onConfirm: () => {},
+    onConfirm: () => { },
   });
 
   const { chatBackgroundColor } = currentUserProfile.settings?.appearance || {};
@@ -92,7 +93,9 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
     const userRef = db.ref(`users/${viewedUser.uid}`);
     const unsubscribeProfile = userRef.on('value', (snapshot) => {
       if (snapshot.exists()) {
-        setUser(snapshot.val());
+        const updatedUser = snapshot.val() as UserProfile;
+        setUser(updatedUser);
+        setNewUsername(prev => prev || updatedUser.username || '');
       }
     });
 
@@ -132,7 +135,7 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
       alert("You cannot change your own admin status.");
       return;
     }
-    
+
     setConfirmDialog({
       isOpen: true,
       title: user.isAdmin ? 'Remove Admin Privileges' : 'Grant Admin Privileges',
@@ -150,7 +153,7 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
       alert("You cannot block yourself.");
       return;
     }
-    
+
     setConfirmDialog({
       isOpen: true,
       title: user.isBlockedByAdmin ? 'Unblock User' : 'Block User',
@@ -168,20 +171,20 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
       alert("You cannot delete your own account.");
       return;
     }
-    
+
     setConfirmDialog({
       isOpen: true,
       title: 'Delete User Account',
       message: `Are you sure you want to permanently delete user @${user.username}? This action cannot be undone and all user data will be lost.`,
       confirmText: 'Delete Permanently',
       confirmColor: 'bg-red-600',
-      onConfirm: () => {
+      onConfirm: async () => {
         const updates: { [key: string]: null } = {};
         updates[`users/${user.uid}`] = null;
         if (user.username) {
           updates[`usernames/${user.username.toLowerCase()}`] = null;
         }
-        db.ref().update(updates);
+        await db.ref().update(updates);
         onBack();
       }
     });
@@ -189,8 +192,8 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
 
   const handleUpdateUsername = async () => {
     const cleanedUsername = newUsername.trim().toLowerCase().replace(/[^a-z0-9_.]/g, '');
-    if (!cleanedUsername) {
-      alert("Username cannot be empty.");
+    if (!/^[a-z0-9_.]{3,20}$/.test(cleanedUsername)) {
+      alert("Invalid username format. Must be 3–20 chars (a–z, 0–9, _ .).");
       return;
     }
     if (cleanedUsername === user.username) {
@@ -234,8 +237,10 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
       status: 'sent',
     };
 
+    const messageKey = db.ref(`messages/${chatId}`).push().key;
+    if (!messageKey) return;
     const updates: { [key: string]: any } = {};
-    updates[`messages/${chatId}/${db.ref(`messages/${chatId}`).push().key}`] = messageData;
+    updates[`messages/${chatId}/${messageKey}`] = messageData;
     updates[`users/${currentUserProfile.uid}/messagesSent`] = firebase.database.ServerValue.increment(1);
     updates[`users/${user.uid}/messagesReceived`] = firebase.database.ServerValue.increment(1);
 
@@ -245,10 +250,10 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
 
   const containerVariants = {
     hidden: { opacity: 0, y: 10 },
-    visible: { 
-      opacity: 1, 
+    visible: {
+      opacity: 1,
       y: 0,
-      transition: { 
+      transition: {
         duration: 0.3,
         staggerChildren: 0.05
       }
@@ -270,14 +275,14 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
       </header>
 
       <main className="flex-1 overflow-y-auto p-4 lg:p-6">
-        <motion.div 
+        <motion.div
           variants={containerVariants}
           initial="hidden"
           animate="visible"
           className="max-w-3xl mx-auto space-y-6"
         >
           {/* Profile Card */}
-          <motion.div 
+          <motion.div
             variants={itemVariants}
             className="bg-white dark:bg-[#1e293b] rounded-2xl shadow-xl overflow-hidden border border-gray-200 dark:border-gray-800"
           >
@@ -292,40 +297,40 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
                 </motion.div>
               </div>
               <div className="absolute bottom-2.5 right-5 flex space-x-1.5">
-                  {[
-                    { icon: EyeIcon, hover: 'hover:bg-blue-500', action: () => onNavigate({ view: 'adminChatViewer', viewedUser: user }), title: 'View Chats' },
-                    { icon: PencilIcon, hover: 'hover:bg-indigo-500', action: () => setIsEditingUsername(true), title: 'Edit Username' },
-                    { icon: ShieldCheckIcon, hover: 'hover:bg-green-600', action: handleToggleAdmin, title: user.isAdmin ? "Remove Admin" : "Make Admin", active: user.isAdmin, disabled: user.uid === currentUserProfile.uid },
-                    { icon: CheckIcon, hover: 'hover:bg-yellow-500', action: handleToggleBlock, title: user.isBlockedByAdmin ? "Unblock User" : "Block User", active: user.isBlockedByAdmin, disabled: user.uid === currentUserProfile.uid },
-                    { icon: TrashIcon, hover: 'hover:bg-red-500', action: handleDeleteUser, title: 'Delete User', disabled: user.uid === currentUserProfile.uid },
-                    { icon: MessageCircleIcon, hover: 'hover:bg-purple-500', action: () => setSendMessageModalOpen(true), title: 'Send Message' }
-                  ].map((btn, idx) => (
-                    <motion.button
-                      key={idx}
-                      whileHover={{ scale: 1.1 }}
-                      whileTap={{ scale: 0.9 }}
-                      onClick={btn.action}
-                      disabled={btn.disabled}
-                      className={`p-2 bg-white/20 ${btn.hover} text-white rounded-full backdrop-blur-md transition-all border border-white/20 shadow-lg disabled:opacity-30 disabled:hover:bg-white/10`}
-                      title={btn.title}
-                    >
-                      <btn.icon className="w-5 h-5" />
-                    </motion.button>
-                  ))}
+                {[
+                  { icon: EyeIcon, hover: 'hover:bg-blue-500', action: () => onNavigate({ view: 'adminChatViewer', viewedUser: user }), title: 'View Chats' },
+                  { icon: PencilIcon, hover: 'hover:bg-indigo-500', action: () => setIsEditingUsername(true), title: 'Edit Username' },
+                  { icon: ShieldCheckIcon, hover: 'hover:bg-green-600', action: handleToggleAdmin, title: user.isAdmin ? "Remove Admin" : "Make Admin", active: user.isAdmin, disabled: user.uid === currentUserProfile.uid },
+                  { icon: CheckIcon, hover: 'hover:bg-yellow-500', action: handleToggleBlock, title: user.isBlockedByAdmin ? "Unblock User" : "Block User", active: user.isBlockedByAdmin, disabled: user.uid === currentUserProfile.uid },
+                  { icon: TrashIcon, hover: 'hover:bg-red-500', action: handleDeleteUser, title: 'Delete User', disabled: user.uid === currentUserProfile.uid },
+                  { icon: MessageCircleIcon, hover: 'hover:bg-purple-500', action: () => setSendMessageModalOpen(true), title: 'Send Message' }
+                ].map((btn, idx) => (
+                  <motion.button
+                    key={idx}
+                    whileHover={{ scale: 1.1 }}
+                    whileTap={{ scale: 0.9 }}
+                    onClick={btn.action}
+                    disabled={btn.disabled}
+                    className={`p-2 bg-white/20 ${btn.hover} text-white rounded-full backdrop-blur-md transition-all border border-white/20 shadow-lg disabled:opacity-30 disabled:hover:bg-white/10`}
+                    title={btn.title}
+                  >
+                    <btn.icon className="w-5 h-5" />
+                  </motion.button>
+                ))}
               </div>
             </div>
-            
+
             <div className="pt-16 pb-8 px-8">
               <div className="flex justify-between items-start">
                 <div className="min-w-0 flex-1 pr-4">
-                  <motion.h1 
+                  <motion.h1
                     className="text-2xl font-bold text-gray-900 dark:text-gray-100 truncate"
                   >
                     {user.name}
                   </motion.h1>
                   <AnimatePresence mode="wait">
                     {isEditingUsername ? (
-                      <motion.div 
+                      <motion.div
                         key="edit"
                         initial={{ opacity: 0, y: -5 }}
                         animate={{ opacity: 1, y: 0 }}
@@ -333,10 +338,17 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
                         className="flex items-center mt-1.5 space-x-2"
                       >
                         <AtSymbolIcon className="w-4 h-4 text-gray-400" />
-                        <input 
-                          type="text" 
-                          value={newUsername} 
-                          onChange={(e) => setNewUsername(e.target.value)}
+                        <input
+                          type="text"
+                          value={newUsername}
+                          onChange={(e) => setNewUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.]/g, ''))}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleUpdateUsername();
+                            if (e.key === 'Escape') {
+                              setIsEditingUsername(false);
+                              setNewUsername(user.username || '');
+                            }
+                          }}
                           className="bg-gray-100 dark:bg-gray-800 border-2 border-green-500/30 rounded-lg px-2.5 py-1 text-xs focus:border-green-500 outline-none transition-all dark:text-white"
                           autoFocus
                         />
@@ -348,7 +360,7 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
                         </button>
                       </motion.div>
                     ) : (
-                      <motion.p 
+                      <motion.p
                         key="view"
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
@@ -362,7 +374,7 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
                 </div>
                 <div className="flex flex-col items-end space-y-1.5 shrink-0">
                   {user.isAdmin && (
-                    <motion.span 
+                    <motion.span
                       initial={{ opacity: 0, scale: 0.9 }}
                       animate={{ opacity: 1, scale: 1 }}
                       className="bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 text-[10px] font-bold px-2.5 py-1 rounded-full flex items-center border border-indigo-200 dark:border-indigo-800"
@@ -371,7 +383,7 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
                     </motion.span>
                   )}
                   {user.isBlockedByAdmin && (
-                    <motion.span 
+                    <motion.span
                       initial={{ opacity: 0, scale: 0.9 }}
                       animate={{ opacity: 1, scale: 1 }}
                       className="bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 text-[10px] font-bold px-2.5 py-1 rounded-full flex items-center border border-red-200 dark:border-red-800"
@@ -406,17 +418,17 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
                 <div className="space-y-6">
                   <div>
                     <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] mb-4">User Stats</h3>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">Messages Sent</p>
-                      <p className="text-lg font-bold text-gray-900 dark:text-gray-100">{user.messagesSent || 0}</p>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">Messages Sent</p>
+                        <p className="text-lg font-bold text-gray-900 dark:text-gray-100">{user.messagesSent || 0}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">Messages Received</p>
+                        <p className="text-lg font-bold text-gray-900 dark:text-gray-100">{user.messagesReceived || 0}</p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">Messages Received</p>
-                      <p className="text-lg font-bold text-gray-900 dark:text-gray-100">{user.messagesReceived || 0}</p>
-                    </div>
-                  </div>
-                  <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] mt-6 mb-4">Activity</h3>
+                    <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] mt-6 mb-4">Activity</h3>
                     <div className="space-y-4">
                       <div className="flex flex-col">
                         <span className="text-[10px] font-bold text-gray-500 dark:text-gray-400 mb-0.5">Joined</span>
@@ -434,29 +446,29 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
               </div>
 
               <div className="mt-10 pt-6 border-t border-gray-100 dark:border-gray-800">
-                  <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] mb-4">Account Status</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-800/50 flex items-center justify-between border border-gray-100 dark:border-gray-700/50">
-                          <span className="text-xs font-bold text-gray-600 dark:text-gray-400">Admin Privileges</span>
-                          <div className={`flex items-center font-black text-xs ${user.isAdmin ? 'text-green-500' : 'text-gray-500'}`}>
-                            {user.isAdmin ? <CheckIcon className="w-4 h-4 mr-1.5" /> : <CancelIcon className="w-4 h-4 mr-1.5" />}
-                            {user.isAdmin ? 'Enabled' : 'Disabled'}
-                          </div>
-                      </div>
-                      <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-800/50 flex items-center justify-between border border-gray-100 dark:border-gray-700/50">
-                          <span className="text-xs font-bold text-gray-600 dark:text-gray-400">Blocked by Admin</span>
-                          <div className={`flex items-center font-black text-xs ${user.isBlockedByAdmin ? 'text-yellow-500' : 'text-gray-500'}`}>
-                            {user.isBlockedByAdmin ? <CheckIcon className="w-4 h-4 mr-1.5" /> : <CancelIcon className="w-4 h-4 mr-1.5" />}
-                            {user.isBlockedByAdmin ? 'Yes' : 'No'}
-                          </div>
-                      </div>
+                <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] mb-4">Account Status</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-800/50 flex items-center justify-between border border-gray-100 dark:border-gray-700/50">
+                    <span className="text-xs font-bold text-gray-600 dark:text-gray-400">Admin Privileges</span>
+                    <div className={`flex items-center font-black text-xs ${user.isAdmin ? 'text-green-500' : 'text-gray-500'}`}>
+                      {user.isAdmin ? <CheckIcon className="w-4 h-4 mr-1.5" /> : <CancelIcon className="w-4 h-4 mr-1.5" />}
+                      {user.isAdmin ? 'Enabled' : 'Disabled'}
+                    </div>
                   </div>
+                  <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-800/50 flex items-center justify-between border border-gray-100 dark:border-gray-700/50">
+                    <span className="text-xs font-bold text-gray-600 dark:text-gray-400">Blocked by Admin</span>
+                    <div className={`flex items-center font-black text-xs ${user.isBlockedByAdmin ? 'text-yellow-500' : 'text-gray-500'}`}>
+                      {user.isBlockedByAdmin ? <CheckIcon className="w-4 h-4 mr-1.5" /> : <CancelIcon className="w-4 h-4 mr-1.5" />}
+                      {user.isBlockedByAdmin ? 'Yes' : 'No'}
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </motion.div>
 
           {/* Recent Chats Section */}
-          <motion.div 
+          <motion.div
             variants={itemVariants}
             className="bg-white dark:bg-[#1e293b] rounded-2xl shadow-xl overflow-hidden border border-gray-200 dark:border-gray-800 p-6"
           >
@@ -472,7 +484,7 @@ const AdminUserDetail: React.FC<AdminUserDetailProps> = ({ currentUserProfile, v
             ) : recentChats.length > 0 ? (
               <div className="space-y-4">
                 {recentChats.map((chat) => (
-                  <div 
+                  <div
                     key={chat.uid}
                     className="flex items-center p-3 rounded-xl bg-gray-50 dark:bg-gray-800/50 border border-gray-100 dark:border-gray-700/50 hover:border-green-500/30 transition-all group cursor-pointer"
                     onClick={() => onNavigate({ view: 'adminChatViewer', viewedUser: user, targetUser: chat })}

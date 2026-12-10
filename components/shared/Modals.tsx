@@ -72,8 +72,16 @@ export const DeleteConfirmationModal: React.FC<{ onCancel: () => void; onDeleteF
     );
 };
 
+const getLocalDateInputValue = () => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+};
+
 export const DateRangeModal: React.FC<{ onClose: () => void; onCapture: (start: string, end: string) => void; }> = ({ onClose, onCapture }) => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateInputValue();
     const [startDate, setStartDate] = useState(today);
     const [endDate, setEndDate] = useState(today);
     const [error, setError] = useState('');

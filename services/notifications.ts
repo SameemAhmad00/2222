@@ -11,6 +11,8 @@ import { db, messaging } from './firebase';
  */
 const VAPID_KEY = "BPM-gQeC9KQoKYTzT3oXmBumW0aVYCrKrfwA_2Z8zAnX8-WjJjM-1Z-E-0Y-vX-9jD-y_1b-d_9c-8a";
 
+let foregroundListenerAttached = false;
+
 /**
  * Sets up Firebase Cloud Messaging for the current user.
  * 1. Requests permission to show notifications.
@@ -45,13 +47,13 @@ export const setupNotifications = async (uid: string) => {
         await tokenRef.set(currentToken);
         console.log('FCM Token saved to DB.');
 
-        // Listen for messages when the app is in the foreground
-        // FIX: Use compat version of onMessage.
-        messaging.onMessage((payload) => {
-          console.log('Message received in foreground: ', payload);
-          // In a real app, you might show a custom in-app notification/toast here
-          // instead of the default browser notification.
-        });
+        // Listen for messages when the app is in the foreground (register once)
+        if (!foregroundListenerAttached) {
+          foregroundListenerAttached = true;
+          messaging.onMessage((payload) => {
+            console.log('Message received in foreground: ', payload);
+          });
+        }
 
       } else {
         console.log('No registration token available. Request permission to generate one.');

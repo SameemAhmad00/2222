@@ -26,7 +26,7 @@ export type NavigationState =
   | { view: 'settings' }
   | { view: 'admin' }
 
-  | { view: 'adminChatViewer'; viewedUser: UserProfile }
+  | { view: 'adminChatViewer'; viewedUser: UserProfile; targetUser?: Contact }
   | { view: 'adminUserDetail'; viewedUser: UserProfile }
   ;
 
@@ -52,6 +52,10 @@ const App: React.FC = () => {
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
   const callListenersRef = useRef<(() => void)[]>([]);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const activeCallRef = useRef<ActiveCall | null>(null);
+  const currentViewRef = useRef<NavigationState['view']>('auth');
+  const prevStackLengthRef = useRef<number>(1);
 
   // PWA Install Prompt State
   const [installPrompt, setInstallPrompt] = useState<any>(null);
@@ -75,20 +79,37 @@ const App: React.FC = () => {
   const currentNavigationState = navigationStack[navigationStack.length - 1];
   const activeCall = currentNavigationState.view === 'call' ? currentNavigationState.activeCall : null;
 
+  useEffect(() => {
+    localStreamRef.current = localStream;
+  }, [localStream]);
+
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+    currentViewRef.current = currentNavigationState.view;
+  }, [activeCall, currentNavigationState.view]);
 
   const cleanupWebRTC = useCallback(() => {
-    endCall(peerConnectionRef, localStream, activeCall, user, db);
+    endCall(peerConnectionRef, localStreamRef.current, activeCallRef.current, user, db);
 
     callListenersRef.current.forEach(unsubscribe => unsubscribe());
     callListenersRef.current = [];
+    localStreamRef.current = null;
+    activeCallRef.current = null;
 
     setLocalStream(null);
     setRemoteStream(null);
-  }, [localStream, activeCall, user, db]);
+  }, [user]);
 
-  // Handle browser back button
+  const handleRemoteCallEnded = useCallback(() => {
+    cleanupWebRTC();
+    if (currentViewRef.current === 'call') {
+      resetToView({ view: 'main' });
+    }
+  }, [cleanupWebRTC]);
+
+  // Handle browser back button and hardware back button
   useEffect(() => {
-    const handlePopState = (event: PopStateEvent) => {
+    const handlePopState = () => {
       if (navigationStack.length > 1) {
         popView();
       }
@@ -97,7 +118,6 @@ const App: React.FC = () => {
     const handleHardwareBack = () => {
       if (navigationStack.length > 1) {
         popView();
-        window.history.back(); // keep web history in sync
       } else {
         const currentTime = new Date().getTime();
         if (currentTime - lastBackPressRef.current < 2000) {
@@ -115,17 +135,16 @@ const App: React.FC = () => {
 
     return () => {
       window.removeEventListener('popstate', handlePopState);
-      backListener.then(listener => listener.remove());
+      backListener.then(listener => listener.remove()).catch(() => {});
     };
   }, [navigationStack.length]);
 
-  // Push state to history when navigation stack grows
+  // Push browser history entry only when navigation depth increases
   useEffect(() => {
-    if (navigationStack.length > 1) {
-      // Only push if the current state is not already at the top of the history
-      // This is a simple heuristic for this stack-based navigation
+    if (navigationStack.length > prevStackLengthRef.current) {
       window.history.pushState({ stackLength: navigationStack.length }, '');
     }
+    prevStackLengthRef.current = navigationStack.length;
   }, [navigationStack.length]);
 
 
@@ -208,8 +227,8 @@ const App: React.FC = () => {
     return () => {
       // Mark user as offline when they log out or the component unmounts
       // FIX: Use compat version of set and serverTimestamp.
-      userPresenceRef.set(firebase.database.ServerValue.TIMESTAMP);
-      db.ref(`users/${user.uid}`).update({ lastActive: firebase.database.ServerValue.TIMESTAMP });
+      userPresenceRef.set(firebase.database.ServerValue.TIMESTAMP).catch(() => {});
+      db.ref(`users/${user.uid}`).update({ lastActive: firebase.database.ServerValue.TIMESTAMP }).catch(() => {});
       // FIX: Use compat version of off.
       connectedRef.off('value', listener);
     };
@@ -218,10 +237,10 @@ const App: React.FC = () => {
   // Setup push notifications
   useEffect(() => {
     // Check if the user is logged in and notifications are supported by the browser
-    if (profile && 'Notification' in window) {
+    if (profile?.uid && 'Notification' in window) {
       setupNotifications(profile.uid);
     }
-  }, [profile]);
+  }, [profile?.uid]);
 
   // Listen for PWA install prompt
   useEffect(() => {
@@ -272,8 +291,9 @@ const App: React.FC = () => {
     if (!user || !profile) return;
 
     try {
-      const { activeCall: newActiveCall, unsubscribers } = await startOutgoingCall(user, profile, partner, type, db, peerConnectionRef, setLocalStream, setRemoteStream, cleanupWebRTC);
+      const { activeCall: newActiveCall, unsubscribers } = await startOutgoingCall(user, profile, partner, type, db, peerConnectionRef, setLocalStream, setRemoteStream, handleRemoteCallEnded);
       if (newActiveCall && unsubscribers) {
+        activeCallRef.current = newActiveCall;
         pushView({ view: 'call', activeCall: newActiveCall });
         callListenersRef.current = unsubscribers;
       } else {
@@ -289,8 +309,9 @@ const App: React.FC = () => {
     const currentIncoming = incomingCall;
     setIncomingCall(null);
     try {
-      const { activeCall: newActiveCall, unsubscribers } = await acceptIncomingCall(user, profile, currentIncoming, db, peerConnectionRef, setLocalStream, setRemoteStream, cleanupWebRTC);
+      const { activeCall: newActiveCall, unsubscribers } = await acceptIncomingCall(user, profile, currentIncoming, db, peerConnectionRef, setLocalStream, setRemoteStream, handleRemoteCallEnded);
       if (newActiveCall && unsubscribers) {
+        activeCallRef.current = newActiveCall;
         pushView({ view: 'call', activeCall: newActiveCall });
         callListenersRef.current = unsubscribers;
       } else {
@@ -425,7 +446,7 @@ const App: React.FC = () => {
 
       case 'adminChatViewer':
         if (user && profile) {
-          return <AdminChatViewer adminUser={profile} viewedUser={currentNavigationState.viewedUser} onBack={popView} />;
+          return <AdminChatViewer adminUser={profile} viewedUser={currentNavigationState.viewedUser} targetUser={currentNavigationState.targetUser} onBack={popView} />;
         }
         return null;
 

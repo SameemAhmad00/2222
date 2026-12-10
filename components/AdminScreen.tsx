@@ -313,15 +313,21 @@ const AdminScreen: React.FC<AdminScreenProps> = ({ currentUserProfile, onBack, o
     }
     if (sortConfig !== null) {
       sortableUsers.sort((a, b) => {
-        const valA = a[sortConfig.key] || '';
-        const valB = b[sortConfig.key] || '';
-        if (valA < valB) return sortConfig.direction === 'ascending' ? -1 : 1;
-        if (valA > valB) return sortConfig.direction === 'ascending' ? 1 : -1;
-        return 0;
+        const rawA = a[sortConfig.key];
+        const rawB = b[sortConfig.key];
+        let comparison = 0;
+        if (typeof rawA === 'boolean' || typeof rawB === 'boolean') {
+          comparison = Number(!!rawA) - Number(!!rawB);
+        } else {
+          const strA = String(rawA || '').toLowerCase();
+          const strB = String(rawB || '').toLowerCase();
+          comparison = strA < strB ? -1 : strA > strB ? 1 : 0;
+        }
+        return sortConfig.direction === 'ascending' ? comparison : -comparison;
       });
     }
     return sortableUsers;
-  }, [users, searchTerm, sortConfig]);
+  }, [users, presences, searchTerm, sortConfig]);
 
   
 

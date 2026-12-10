@@ -34,9 +34,9 @@ messaging.onBackgroundMessage((payload) => {
   );
 
   // Customize the notification here
-  const notificationTitle = payload.notification.title;
+  const notificationTitle = payload.notification?.title || payload.data?.title || 'Sameem Chat';
   const notificationOptions = {
-    body: payload.notification.body,
+    body: payload.notification?.body || payload.data?.body || '',
     // You can add an icon here. It must be a publicly accessible URL.
     // icon: '/favicon.ico'
   };

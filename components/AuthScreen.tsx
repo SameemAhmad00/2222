@@ -24,6 +24,7 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onProfileSetupComplete, user })
   // Animation states
   const [isFading, setIsFading] = useState(false);
   const [shakeError, setShakeError] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -35,10 +36,10 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onProfileSetupComplete, user })
         }
       });
     } else {
-        setNeedsProfileSetup(false);
+      setNeedsProfileSetup(false);
     }
   }, [user]);
-  
+
   const setAndShakeError = (message: string) => {
     setError(message);
     if (message) {
@@ -58,129 +59,155 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onProfileSetupComplete, user })
 
   const handleAuthAction = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setError('');
+    setIsSubmitting(true);
     try {
+      const trimmedEmail = email.trim();
+      const trimmedName = name.trim();
+      const normalizedUsername = username.trim().toLowerCase();
+
       if (isLogin) {
         // FIX: Use compat version of signInWithEmailAndPassword.
-        const userCredential = await auth.signInWithEmailAndPassword(email, password);
+        const userCredential = await auth.signInWithEmailAndPassword(trimmedEmail, password);
+        if (!userCredential.user) {
+          setAndShakeError('Authentication failed. Please try again.');
+          return;
+        }
         // FIX: Use compat version of ref and get.
         const profileSnap = await db.ref(`users/${userCredential.user.uid}`).get();
         if (profileSnap.exists()) {
-            const profile = profileSnap.val() as UserProfile;
-            if (profile.isBlockedByAdmin) {
-                await auth.signOut();
-                setAndShakeError('Your account has been suspended.');
-                return;
-            }
+          const profile = profileSnap.val() as UserProfile;
+          if (profile.isBlockedByAdmin) {
+            await auth.signOut();
+            setAndShakeError('Your account has been suspended.');
+            return;
+          }
         }
       } else {
-        if (name.trim().length < 2) {
-            setAndShakeError('Please enter your full name.');
-            return;
+        if (trimmedName.length < 2) {
+          setAndShakeError('Please enter your full name.');
+          return;
         }
-        if (!/^[a-z0-9_.]{3,20}$/.test(username)) {
-            setAndShakeError('Username must be 3–20 chars (a–z, 0–9, _ .)');
-            return;
+        if (!/^[a-z0-9_.]{3,20}$/.test(normalizedUsername)) {
+          setAndShakeError('Username must be 3–20 chars (a–z, 0–9, _ .)');
+          return;
         }
         // FIX: Use compat version of ref and get.
-        const usernameRef = db.ref(`usernames/${username.toLowerCase()}`);
+        const usernameRef = db.ref(`usernames/${normalizedUsername}`);
         const usernameSnap = await usernameRef.get();
-        if(usernameSnap.exists()){
-            setAndShakeError('Username is already taken.');
-            return;
+        if (usernameSnap.exists()) {
+          setAndShakeError('Username is already taken.');
+          return;
         }
 
         // FIX: Use compat version of createUserWithEmailAndPassword.
-        const userCredential = await auth.createUserWithEmailAndPassword(email, password);
+        const userCredential = await auth.createUserWithEmailAndPassword(trimmedEmail, password);
+        if (!userCredential.user) {
+          setAndShakeError('Failed to create account. Please try again.');
+          return;
+        }
         const newUserProfile: UserProfile = {
           uid: userCredential.user.uid,
-          email: userCredential.user.email || '',
-          name: name,
-          username: username,
+          email: userCredential.user.email || trimmedEmail,
+          name: trimmedName,
+          username: normalizedUsername,
           // FIX: Use compat version of serverTimestamp.
           createdAt: firebase.database.ServerValue.TIMESTAMP as any,
         };
         // FIX: Use compat version of ref and set.
         await db.ref(`users/${userCredential.user.uid}`).set(newUserProfile);
-        await db.ref(`usernames/${username.toLowerCase()}`).set({ uid: userCredential.user.uid });
+        await db.ref(`usernames/${normalizedUsername}`).set({ uid: userCredential.user.uid });
         onProfileSetupComplete(newUserProfile);
       }
     } catch (err: any) {
-      setAndShakeError(err.message.replace('Firebase: ', ''));
+      setAndShakeError((err.message || 'Authentication failed.').replace('Firebase: ', ''));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleProfileSetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
-    if (name.trim().length < 2) {
-        setAndShakeError('Please enter your full name.');
-        return;
+    if (!user || isSubmitting) return;
+    const trimmedName = name.trim();
+    const normalizedUsername = username.trim().toLowerCase();
+
+    if (trimmedName.length < 2) {
+      setAndShakeError('Please enter your full name.');
+      return;
     }
-     if (!/^[a-z0-9_.]{3,20}$/.test(username)) {
-        setAndShakeError('Username must be 3–20 chars (a–z, 0–9, _ .)');
-        return;
+    if (!/^[a-z0-9_.]{3,20}$/.test(normalizedUsername)) {
+      setAndShakeError('Username must be 3–20 chars (a–z, 0–9, _ .)');
+      return;
     }
-    // FIX: Use compat version of ref and get.
-    const usernameRef = db.ref(`usernames/${username.toLowerCase()}`);
-    const usernameSnap = await usernameRef.get();
-    if(usernameSnap.exists()){
+    setIsSubmitting(true);
+    try {
+      // FIX: Use compat version of ref and get.
+      const usernameRef = db.ref(`usernames/${normalizedUsername}`);
+      const usernameSnap = await usernameRef.get();
+      if (usernameSnap.exists()) {
         setAndShakeError('Username is already taken.');
         return;
-    }
-    const newUserProfile: UserProfile = {
+      }
+      const newUserProfile: UserProfile = {
         uid: user.uid,
         email: user.email || '',
-        name: name,
-        username: username,
+        name: trimmedName,
+        username: normalizedUsername,
         // FIX: Use compat version of serverTimestamp.
         createdAt: firebase.database.ServerValue.TIMESTAMP as any,
-    };
-    // FIX: Use compat version of ref and set.
-    await db.ref(`users/${user.uid}`).set(newUserProfile);
-    await db.ref(`usernames/${username.toLowerCase()}`).set({ uid: user.uid });
-    onProfileSetupComplete(newUserProfile);
+      };
+      // FIX: Use compat version of ref and set.
+      await db.ref(`users/${user.uid}`).set(newUserProfile);
+      await db.ref(`usernames/${normalizedUsername}`).set({ uid: user.uid });
+      onProfileSetupComplete(newUserProfile);
+    } catch (err: any) {
+      setAndShakeError((err.message || 'Failed to save profile.').replace('Firebase: ', ''));
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   const renderFormContent = (title: string, submitText: string, handler: (e: React.FormEvent) => void, children: React.ReactNode) => (
-      <div className="flex items-center justify-center min-h-full p-4 bg-transparent">
-        <div className="w-full max-w-md space-y-8 animation-fade-in-up">
-            <div className={`liquid-glass-card p-8 rounded-3xl transition-opacity duration-300 ${isFading ? 'opacity-0' : 'opacity-100'}`}>
-                <div className="text-center mb-8">
-                    <div className="w-16 h-16 mx-auto rounded-2xl liquid-glass-pill flex items-center justify-center">
-                      <ChatIcon className="w-9 h-9 text-emerald-500 dark:text-emerald-400" />
-                    </div>
-                    <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-4">Sameem Chat</h1>
-                    <p className="text-gray-600 dark:text-gray-300 mt-1">{title}</p>
-                </div>
-
-                <form onSubmit={handler} className="space-y-5">
-                    {children}
-                    <button type="submit" className="w-full bg-emerald-500/90 hover:bg-emerald-500 liquid-glass-btn text-white font-bold py-3 px-4 rounded-2xl focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-emerald-400 transition-all active:scale-[0.98]">
-                        {submitText}
-                    </button>
-                    {error && <p role="alert" className={`text-red-500 text-sm text-center pt-2 ${shakeError ? 'animate-shake' : ''}`}>{error}</p>}
-                </form>
-
-                {!needsProfileSetup && (
-                     <p className="mt-6 text-center text-sm text-gray-600 dark:text-gray-300">
-                        {isLogin ? "Don't have an account?" : "Already have an account?"}{' '}
-                        <button onClick={toggleFormType} className="font-semibold text-emerald-600 hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300">
-                           {isLogin ? 'Sign up' : 'Log in'}
-                        </button>
-                    </p>
-                )}
+    <div className="flex items-center justify-center min-h-full p-4 bg-transparent">
+      <div className="w-full max-w-md space-y-8 animation-fade-in-up">
+        <div className={`liquid-glass-card p-8 rounded-3xl transition-opacity duration-300 ${isFading ? 'opacity-0' : 'opacity-100'}`}>
+          <div className="text-center mb-8">
+            <div className="w-16 h-16 mx-auto rounded-2xl liquid-glass-pill flex items-center justify-center">
+              <ChatIcon className="w-9 h-9 text-emerald-500 dark:text-emerald-400" />
             </div>
+            <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-4">Sameem Chat</h1>
+            <p className="text-gray-600 dark:text-gray-300 mt-1">{title}</p>
+          </div>
+
+          <form onSubmit={handler} className="space-y-5">
+            {children}
+            <button type="submit" disabled={isSubmitting} className="w-full bg-emerald-500/90 hover:bg-emerald-500 liquid-glass-btn text-white font-bold py-3 px-4 rounded-2xl focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-emerald-400 transition-all active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed">
+              {isSubmitting ? 'Please wait...' : submitText}
+            </button>
+            {error && <p role="alert" className={`text-red-500 text-sm text-center pt-2 ${shakeError ? 'animate-shake' : ''}`}>{error}</p>}
+          </form>
+
+          {!needsProfileSetup && (
+            <p className="mt-6 text-center text-sm text-gray-600 dark:text-gray-300">
+              {isLogin ? "Don't have an account?" : "Already have an account?"}{' '}
+              <button onClick={toggleFormType} className="font-semibold text-emerald-600 hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300">
+                {isLogin ? 'Sign up' : 'Log in'}
+              </button>
+            </p>
+          )}
         </div>
+      </div>
     </div>
   );
 
   if (needsProfileSetup) {
     return renderFormContent("Setup Your Profile", "Save Profile", handleProfileSetup, (
-        <>
-            <InputWithIcon Icon={UserIcon} type="text" value={name} onChange={setName} placeholder="Full Name" required />
-            <InputWithIcon Icon={AtSymbolIcon} type="text" value={username} onChange={setUsername} placeholder="Choose a unique username" required />
-        </>
+      <>
+        <InputWithIcon Icon={UserIcon} type="text" value={name} onChange={setName} placeholder="Full Name" required />
+        <InputWithIcon Icon={AtSymbolIcon} type="text" value={username} onChange={setUsername} placeholder="Choose a unique username" required />
+      </>
     ));
   }
 
@@ -189,42 +216,42 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onProfileSetupComplete, user })
     isLogin ? "Log In" : "Sign Up",
     handleAuthAction,
     <>
-        {!isLogin && (
-            <>
-                <InputWithIcon Icon={UserIcon} type="text" value={name} onChange={setName} placeholder="Full Name" required />
-                <InputWithIcon Icon={AtSymbolIcon} type="text" value={username} onChange={setUsername} placeholder="Username" required />
-            </>
-        )}
-        <InputWithIcon Icon={MailIcon} type="email" value={email} onChange={setEmail} placeholder="Email address" required />
-        <InputWithIcon Icon={LockIcon} type="password" value={password} onChange={setPassword} placeholder="Password" required />
+      {!isLogin && (
+        <>
+          <InputWithIcon Icon={UserIcon} type="text" value={name} onChange={setName} placeholder="Full Name" required />
+          <InputWithIcon Icon={AtSymbolIcon} type="text" value={username} onChange={setUsername} placeholder="Username" required />
+        </>
+      )}
+      <InputWithIcon Icon={MailIcon} type="email" value={email} onChange={setEmail} placeholder="Email address" required />
+      <InputWithIcon Icon={LockIcon} type="password" value={password} onChange={setPassword} placeholder="Password" required />
     </>
   );
 };
 
 interface InputWithIconProps {
-    Icon: React.FC<{className?: string}>;
-    type: string;
-    value: string;
-    onChange: (value: string) => void;
-    placeholder: string;
-    required?: boolean;
+  Icon: React.FC<{ className?: string }>;
+  type: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  required?: boolean;
 }
 
 const InputWithIcon: React.FC<InputWithIconProps> = ({ Icon, type, value, onChange, placeholder, required }) => (
-    <div className="relative">
-        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-            <Icon className="h-5 w-5 text-gray-400" />
-        </div>
-        <input
-            type={type}
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            placeholder={placeholder}
-            aria-label={placeholder}
-            className="w-full p-3 pl-10 liquid-glass-input rounded-2xl focus:outline-none focus:ring-2 focus:ring-emerald-400/70 transition text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400"
-            required={required}
-        />
+  <div className="relative">
+    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+      <Icon className="h-5 w-5 text-gray-400" />
     </div>
+    <input
+      type={type}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      aria-label={placeholder}
+      className="w-full p-3 pl-10 liquid-glass-input rounded-2xl focus:outline-none focus:ring-2 focus:ring-emerald-400/70 transition text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400"
+      required={required}
+    />
+  </div>
 );
 
 

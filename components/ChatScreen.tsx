@@ -104,14 +104,23 @@ const MessageBubble: React.FC<{
   };
 
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
+    if (!showMenu) return;
+    const handleClickOutsideOrEsc = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent) {
+        if (event.key === 'Escape') setShowMenu(false);
+        return;
+      }
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setShowMenu(false);
       }
     };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [menuRef]);
+    document.addEventListener("mousedown", handleClickOutsideOrEsc);
+    document.addEventListener("keydown", handleClickOutsideOrEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutsideOrEsc);
+      document.removeEventListener("keydown", handleClickOutsideOrEsc);
+    };
+  }, [showMenu]);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     if (msg.isDeleted || msg.type) return;
@@ -232,7 +241,7 @@ const MessageBubble: React.FC<{
         <div
           ref={swipeableContainerRef}
           className="flex items-center"
-          style={{ transform: `translateX(${swipeX}px)`, zIndex: 10, touchAction: 'pan-y' }}
+          style={{ transform: `translateX(${swipeX}px)`, zIndex: showMenu ? 30 : 10, touchAction: 'pan-y' }}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
@@ -249,8 +258,8 @@ const MessageBubble: React.FC<{
           <div
             onContextMenu={handleContextMenu}
             className={`max-w-xs md:max-w-md lg:max-w-lg px-3.5 py-2 rounded-2xl relative ${isOwnMessage
-                ? `rounded-br-sm liquid-glass-bubble-own ${messageBubbleColor ? 'text-white' : 'text-gray-900 dark:text-gray-100'}`
-                : `rounded-bl-sm liquid-glass-bubble-other ${receivedMessageBubbleColor ? 'text-white' : 'text-gray-900 dark:text-gray-100'}`
+              ? `rounded-br-sm liquid-glass-bubble-own ${messageBubbleColor ? 'text-white' : 'text-gray-900 dark:text-gray-100'}`
+              : `rounded-bl-sm liquid-glass-bubble-other ${receivedMessageBubbleColor ? 'text-white' : 'text-gray-900 dark:text-gray-100'}`
               }`}
             style={
               isOwnMessage
@@ -538,6 +547,7 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
         unreadRef.set(0);
       }
 
+      messageList.sort((a, b) => (a.ts || 0) - (b.ts || 0));
       setMessages(messageList);
     });
 
@@ -585,64 +595,80 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newMessage.trim() === '') {
+    const trimmedMessage = newMessage.trim();
+    if (trimmedMessage === '') {
       if (editingMessage) handleCancelEdit();
       if (replyingTo) handleCancelReply();
       return;
     }
 
-    if (editingMessage) {
-      // Handle message update
-      // FIX: Use compat version of ref and update.
-      const messageRef = db.ref(`messages/${chatId}/${editingMessage.id}`);
-      await messageRef.update({
-        text: newMessage,
-        editedAt: firebase.database.ServerValue.TIMESTAMP,
-      });
-      handleCancelEdit();
-    } else {
-      // Handle new message sending
-      if (typingTimeoutRef.current) {
-        clearTimeout(typingTimeoutRef.current);
-        typingTimeoutRef.current = null;
-      }
-      await userTypingRef.set(false);
+    try {
+      if (editingMessage) {
+        // Handle message update
+        // FIX: Use compat version of ref and update.
+        const messageRef = db.ref(`messages/${chatId}/${editingMessage.id}`);
+        await messageRef.update({
+          text: trimmedMessage,
+          editedAt: firebase.database.ServerValue.TIMESTAMP,
+        });
+        handleCancelEdit();
+      } else {
+        // Handle new message sending
+        if (typingTimeoutRef.current) {
+          clearTimeout(typingTimeoutRef.current);
+          typingTimeoutRef.current = null;
+        }
+        await userTypingRef.set(false);
 
-      const messageData: Omit<Message, 'id' | 'ts'> & { ts: object } = {
-        from: user.uid,
-        to: partner.uid,
-        text: newMessage,
-        // FIX: Use compat version of serverTimestamp.
-        ts: firebase.database.ServerValue.TIMESTAMP,
-        status: partnerPresence === 'online' ? 'delivered' : 'sent',
-      };
-
-      if (replyingTo) {
-        messageData.replyTo = {
-          messageId: replyingTo.id,
-          authorUid: replyingTo.from,
-          authorUsername: replyingTo.from === user.uid ? profile.username : partner.username,
-          text: replyingTo.isDeleted ? "This message was deleted" : replyingTo.text,
+        const messageData: Omit<Message, 'id' | 'ts'> & { ts: object } = {
+          from: user.uid,
+          to: partner.uid,
+          text: trimmedMessage,
+          // FIX: Use compat version of serverTimestamp.
+          ts: firebase.database.ServerValue.TIMESTAMP,
+          status: partnerPresence === 'online' ? 'delivered' : 'sent',
         };
+
+        if (replyingTo) {
+          messageData.replyTo = {
+            messageId: replyingTo.id,
+            authorUid: replyingTo.from,
+            authorUsername: replyingTo.from === user.uid ? profile.username : partner.username,
+            text: replyingTo.isDeleted ? "This message was deleted" : replyingTo.text,
+          };
+        }
+
+        // FIX: Use compat version of ref and push.
+        const messagesRef = db.ref(`messages/${chatId}`);
+        await messagesRef.push(messageData);
+
+        // FIX: Use compat version of ref and set with increment.
+        const partnerUnreadRef = db.ref(`unreadCounts/${partner.uid}/${chatId}`);
+        await partnerUnreadRef.set(firebase.database.ServerValue.increment(1));
+
+        setNewMessage('');
+        setReplyingTo(null);
       }
-
-      // FIX: Use compat version of ref and push.
-      const messagesRef = db.ref(`messages/${chatId}`);
-      await messagesRef.push(messageData);
-
-      // FIX: Use compat version of ref and set with increment.
-      const partnerUnreadRef = db.ref(`unreadCounts/${partner.uid}/${chatId}`);
-      await partnerUnreadRef.set(firebase.database.ServerValue.increment(1));
-
-      setNewMessage('');
-      setReplyingTo(null);
+    } catch (error) {
+      console.error('Failed to send message:', error);
+      alert('Failed to send message. Please try again.');
     }
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setNewMessage(e.target.value);
+    const val = e.target.value;
+    setNewMessage(val);
 
     if (editingMessage) return; // Don't show typing indicator when editing
+
+    if (val.trim() === '') {
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+        typingTimeoutRef.current = null;
+      }
+      userTypingRef.set(false);
+      return;
+    }
 
     if (typingTimeoutRef.current) {
       clearTimeout(typingTimeoutRef.current);
@@ -675,6 +701,10 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
   };
 
   const handleAcceptGameInvite = async (msg: Message) => {
+    if (game && game.status === 'active') {
+      alert("A game is already in progress!");
+      return;
+    }
     await db.ref(`messages/${chatId}/${msg.id}`).update({ invitationStatus: 'accepted' });
     const newGame: TicTacToeGameState = {
       board: Array(9).fill(''),
@@ -851,7 +881,7 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
       reportedUser: {
         uid: partner.uid,
         username: partner.username,
-        photoURL: partner.photoURL || null
+        ...(partner.photoURL ? { photoURL: partner.photoURL } : {}),
       },
       reporterUser: {
         uid: user.uid,
