@@ -168,7 +168,7 @@ const MainScreen: React.FC<MainScreenProps> = ({ user, profile, onNavigate, onSt
 
         <nav role="tablist" aria-label="Main navigation" className="pointer-events-auto relative flex p-1 liquid-glass-pill rounded-full">
           <div
-            className="absolute top-1 bottom-1 left-1 rounded-full liquid-glass-icon-btn bg-white/45 dark:bg-white/18 transition-transform duration-350 ease-[cubic-bezier(0.22,1.3,0.36,1)] pointer-events-none"
+            className="absolute top-1 bottom-1 left-1 rounded-full liquid-glass-icon-btn bg-white/45 dark:bg-white/18 transition-transform duration-300 ease-[cubic-bezier(0.22,1.25,0.36,1)] pointer-events-none"
             style={{ width: 'calc(33.333% - 2.67px)', transform: `translateX(${activeTabIndex * 100}%)` }}
           ></div>
           <TabButton title="CHATS" isActive={activeTab === 'chats'} onClick={() => setActiveTab('chats')} badgeCount={0} />
@@ -178,7 +178,9 @@ const MainScreen: React.FC<MainScreenProps> = ({ user, profile, onNavigate, onSt
       </div>
 
       <main role="tabpanel" className="flex-1 overflow-y-auto pt-32 pb-24 px-3">
-        {renderTabContent()}
+        <div key={activeTab} className="animation-tab-enter">
+          {renderTabContent()}
+        </div>
       </main>
       
       <button 

@@ -19,16 +19,26 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
     <style>
+      html {
+        scroll-behavior: smooth;
+      }
+
       body {
         font-family: 'Roboto', sans-serif;
+        -webkit-font-smoothing: antialiased;
       }
 
-      /* General smooth transitions for interactive elements */
+      /* GPU-composited smooth transitions for interactive elements */
       button, a {
-        transition: all 0.2s ease-in-out;
+        transition:
+          transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+          opacity 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+          background-color 0.24s ease,
+          color 0.24s ease,
+          border-color 0.24s ease;
       }
 
-      /* Animation Keyframes */
+      /* Animation Keyframes (GPU-composited translate3d + opacity + scale) */
       @keyframes fadeIn {
         from { opacity: 0; }
         to { opacity: 1; }
@@ -42,22 +52,44 @@
       @keyframes fadeInUp {
         from {
           opacity: 0;
-          transform: translateY(10px);
+          transform: translate3d(0, 14px, 0) scale(0.985);
         }
         to {
           opacity: 1;
-          transform: translateY(0);
+          transform: translate3d(0, 0, 0) scale(1);
         }
       }
       
       @keyframes scaleIn {
         from {
           opacity: 0;
-          transform: scale(0.95);
+          transform: translate3d(0, 8px, 0) scale(0.93);
         }
         to {
           opacity: 1;
-          transform: scale(1);
+          transform: translate3d(0, 0, 0) scale(1);
+        }
+      }
+
+      @keyframes screenEnter {
+        from {
+          opacity: 0;
+          transform: translate3d(0, 10px, 0) scale(0.988);
+        }
+        to {
+          opacity: 1;
+          transform: translate3d(0, 0, 0) scale(1);
+        }
+      }
+
+      @keyframes tabEnter {
+        from {
+          opacity: 0;
+          transform: translate3d(0, 8px, 0);
+        }
+        to {
+          opacity: 1;
+          transform: translate3d(0, 0, 0);
         }
       }
 
@@ -79,22 +111,22 @@
       @keyframes incomingMessageAnimation {
         from {
           opacity: 0;
-          transform: translateY(10px);
+          transform: translate3d(-10px, 10px, 0) scale(0.96);
         }
         to {
           opacity: 1;
-          transform: translateY(0);
+          transform: translate3d(0, 0, 0) scale(1);
         }
       }
       
       @keyframes outgoingMessageAnimation {
         from {
           opacity: 0;
-          transform: translateY(10px);
+          transform: translate3d(10px, 10px, 0) scale(0.96);
         }
         to {
           opacity: 1;
-          transform: translateY(0);
+          transform: translate3d(0, 0, 0) scale(1);
         }
       }
 
@@ -108,27 +140,49 @@
 
       /* Animation Utility Classes */
       .animation-fade-in {
-        animation: fadeIn 0.2s ease-in-out;
+        animation: fadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
       }
       
       .animation-fade-in-up {
-        animation: fadeInUp 0.3s ease-out;
+        animation: fadeInUp 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+        will-change: transform, opacity;
       }
       
       .animation-scale-in {
-        animation: scaleIn 0.2s ease-out;
+        animation: scaleIn 0.36s cubic-bezier(0.22, 1.16, 0.36, 1) both;
+        will-change: transform, opacity;
+      }
+
+      .animation-screen-enter {
+        animation: screenEnter 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+        will-change: transform, opacity;
+      }
+
+      .animation-tab-enter {
+        animation: tabEnter 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+        will-change: transform, opacity;
       }
 
       .animate-incoming-message {
-        animation: incomingMessageAnimation 0.3s ease-out forwards;
+        animation: incomingMessageAnimation 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        will-change: transform, opacity;
       }
       
       .animate-outgoing-message {
-        animation: outgoingMessageAnimation 0.2s ease-out forwards;
+        animation: outgoingMessageAnimation 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        will-change: transform, opacity;
       }
 
       .animate-shake {
         animation: shake 0.6s cubic-bezier(.36,.07,.19,.97) both;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
       }
 
       /* Utility for hiding scrollbar during screenshot capture */
@@ -162,22 +216,22 @@
       }
 
       @keyframes liquidOrbFloatA {
-        0%, 100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); border-radius: 46% 54% 62% 38% / 44% 52% 48% 56%; }
-        33% { transform: translate3d(26px, 18px, 0) scale(1.08) rotate(12deg); border-radius: 58% 42% 48% 52% / 56% 38% 62% 44%; }
-        66% { transform: translate3d(-14px, 30px, 0) scale(0.95) rotate(-8deg); border-radius: 40% 60% 54% 46% / 48% 60% 40% 52%; }
+        0%, 100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+        33% { transform: translate3d(28px, 20px, 0) scale(1.08) rotate(10deg); }
+        66% { transform: translate3d(-16px, 32px, 0) scale(0.94) rotate(-8deg); }
       }
       @keyframes liquidOrbFloatB {
-        0%, 100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); border-radius: 52% 48% 38% 62% / 54% 44% 56% 46%; }
-        50% { transform: translate3d(-28px, -22px, 0) scale(1.1) rotate(-14deg); border-radius: 42% 58% 52% 48% / 38% 58% 42% 62%; }
+        0%, 100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+        50% { transform: translate3d(-30px, -22px, 0) scale(1.1) rotate(-12deg); }
       }
       @keyframes liquidOrbFloatC {
         0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-        50% { transform: translate3d(20px, -26px, 0) scale(1.07); }
+        50% { transform: translate3d(22px, -26px, 0) scale(1.07); }
       }
 
-      .liquid-orb-a { animation: liquidOrbFloatA 16s ease-in-out infinite; }
-      .liquid-orb-b { animation: liquidOrbFloatB 20s ease-in-out infinite; }
-      .liquid-orb-c { animation: liquidOrbFloatC 14s ease-in-out infinite; }
+      .liquid-orb-a { border-radius: 48% 52% 60% 40% / 44% 52% 48% 56%; will-change: transform; animation: liquidOrbFloatA 18s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
+      .liquid-orb-b { border-radius: 52% 48% 40% 60% / 54% 44% 56% 46%; will-change: transform; animation: liquidOrbFloatB 22s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
+      .liquid-orb-c { border-radius: 50%; will-change: transform; animation: liquidOrbFloatC 16s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
 
       .liquid-viewport-bg {
         background:

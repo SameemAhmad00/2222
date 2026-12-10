@@ -139,7 +139,7 @@ const MessageBubble: React.FC<{
   const handleTouchEnd = () => {
     if (msg.isDeleted || msg.type) return;
     if (swipeableContainerRef.current) {
-      swipeableContainerRef.current.style.transition = 'transform 0.2s ease-out';
+      swipeableContainerRef.current.style.transition = 'transform 0.34s cubic-bezier(0.22, 1.2, 0.36, 1)';
     }
 
     if (Math.abs(swipeX) >= SWIPE_THRESHOLD) {
@@ -179,7 +179,7 @@ const MessageBubble: React.FC<{
       if (msg.gameResult?.result === 'draw') {
         resultText = "The Tic-Tac-Toe game was a draw.";
       } else {
-        resultText = `@${msg.gameResult.winnerUsername} won the Tic-Tac-Toe game!`;
+        resultText = `@${msg.gameResult?.winnerUsername || 'Someone'} won the Tic-Tac-Toe game!`;
       }
       return (
         <div className="flex justify-center my-3">
@@ -260,7 +260,7 @@ const MessageBubble: React.FC<{
           >
             {msg.replyTo && (
               <button
-                onClick={() => onScrollToMessage(msg.replyTo.messageId)}
+                onClick={() => msg.replyTo && onScrollToMessage(msg.replyTo.messageId)}
                 aria-label={`Replying to: ${msg.replyTo.text}`}
                 className="mb-1.5 px-2.5 py-1.5 w-full text-left border-l-2 border-emerald-500 dark:border-emerald-400 bg-white/35 dark:bg-black/25 rounded-xl cursor-pointer"
               >
@@ -346,24 +346,38 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatContainerRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const headerMenuRef = useRef<HTMLDivElement>(null);
+  const gameEndTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isMenuOpen, setMenuOpen] = useState(false);
   const [isPartnerTyping, setIsPartnerTyping] = useState(false);
   const [partnerPresence, setPartnerPresence] = useState<'online' | number | null>(null);
-  const typingTimeoutRef = useRef<any>(null);
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isCapturing, setIsCapturing] = useState(false);
   const [captureStatus, setCaptureStatus] = useState('');
   const [isDateModalOpen, setIsDateModalOpen] = useState(false);
   const [filteredMessagesForCapture, setFilteredMessagesForCapture] = useState<Message[] | null>(null);
+  const [pendingCapture, setPendingCapture] = useState(false);
   const { theme } = useTheme();
+
+  const chatBackgroundColor = profile.settings?.appearance?.chatBackgroundColor || '';
+  const messageBubbleColor = profile.settings?.appearance?.messageBubbleColor || '';
+  const receivedMessageBubbleColor = profile.settings?.appearance?.receivedMessageBubbleColor || '';
 
   const chatId = [user.uid, partner.uid].sort().join('_');
   const gameRef = db.ref(`games/${chatId}/tictactoe`);
   // FIX: Use compat version of ref.
   const userTypingRef = db.ref(`typingIndicators/${chatId}/${user.uid}`);
 
+  const parseLocalDateBounds = (dateStr: string, endOfDay: boolean) => {
+    const [year, month, day] = dateStr.split('-').map(Number);
+    return endOfDay
+      ? new Date(year, month - 1, day, 23, 59, 59, 999).getTime()
+      : new Date(year, month - 1, day, 0, 0, 0, 0).getTime();
+  };
+
   const handleStartCapture = (startDate: string, endDate: string) => {
-    const startTimestamp = new Date(startDate).setHours(0, 0, 0, 0);
-    const endTimestamp = new Date(endDate).setHours(23, 59, 59, 999);
+    const startTimestamp = parseLocalDateBounds(startDate, false);
+    const endTimestamp = parseLocalDateBounds(endDate, true);
 
     const filtered = messages.filter(msg => {
       const msgTimestamp = msg.ts;
@@ -371,19 +385,21 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
     });
     setFilteredMessagesForCapture(filtered);
     setIsDateModalOpen(false);
-    captureChat();
+    setPendingCapture(true);
   };
 
   const captureChat = async () => {
     const chatContainer = chatContainerRef.current;
     if (!chatContainer) {
       alert("Could not find chat container to capture.");
+      setFilteredMessagesForCapture(null);
       return;
     }
     setIsCapturing(true);
 
     const originalHeight = chatContainer.style.height;
     const originalOverflow = chatContainer.style.overflow;
+    let exportHeader: HTMLDivElement | null = null;
 
     try {
       setCaptureStatus('Preparing for capture...');
@@ -393,13 +409,19 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
       chatContainer.style.overflow = 'visible';
       chatContainer.scrollTop = 0;
 
-      const exportHeader = document.createElement('div');
+      exportHeader = document.createElement('div');
       exportHeader.className = 'p-4 bg-gray-200 dark:bg-gray-800 text-gray-800 dark:text-gray-100 flex flex-col items-center border-b-2 border-gray-300 dark:border-gray-700 pb-4 mb-4';
-      exportHeader.innerHTML = `
-          <h2 class="text-xl font-bold text-center" style="word-break: break-word;">Chat between @${profile.username} and @${partner.username}</h2>
-          <p class="text-sm text-gray-500 dark:text-gray-400">Chat History</p>
-          <p class="text-xs text-gray-400 dark:text-gray-300 mt-1">Exported by ${profile.username} on ${new Date().toLocaleString()}</p>
-      `;
+      const titleEl = document.createElement('h2');
+      titleEl.className = 'text-xl font-bold text-center';
+      titleEl.style.wordBreak = 'break-word';
+      titleEl.textContent = `Chat between @${profile.username} and @${partner.username}`;
+      const subEl = document.createElement('p');
+      subEl.className = 'text-sm text-gray-500 dark:text-gray-400';
+      subEl.textContent = 'Chat History';
+      const metaEl = document.createElement('p');
+      metaEl.className = 'text-xs text-gray-400 dark:text-gray-300 mt-1';
+      metaEl.textContent = `Exported by ${profile.username} on ${new Date().toLocaleString()}`;
+      exportHeader.append(titleEl, subEl, metaEl);
       chatContainer.prepend(exportHeader);
 
       setCaptureStatus('Generating high-quality image...');
@@ -445,33 +467,56 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
         await new Promise(resolve => setTimeout(resolve, 100));
         alert('The image saved in folder.');
       }
-
-      exportHeader.remove();
-      chatContainer.style.height = originalHeight;
-      chatContainer.style.overflow = originalOverflow;
-      chatContainer.classList.remove('hide-scrollbar-for-capture');
-
     } catch (error) {
       console.error("Failed to capture chat:", error);
       alert("Sorry, something went wrong while capturing the chat.");
     } finally {
+      exportHeader?.remove();
+      chatContainer.style.height = originalHeight;
+      chatContainer.style.overflow = originalOverflow;
+      chatContainer.classList.remove('hide-scrollbar-for-capture');
       setIsCapturing(false);
       setCaptureStatus('');
       setFilteredMessagesForCapture(null);
     }
   };
 
+  useEffect(() => {
+    if (pendingCapture && filteredMessagesForCapture !== null) {
+      setPendingCapture(false);
+      captureChat();
+    }
+  }, [pendingCapture, filteredMessagesForCapture]);
+
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    const handleOutsideOrEsc = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent) {
+        if (e.key === 'Escape') setMenuOpen(false);
+        return;
+      }
+      if (headerMenuRef.current && !headerMenuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideOrEsc);
+    document.addEventListener('keydown', handleOutsideOrEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideOrEsc);
+      document.removeEventListener('keydown', handleOutsideOrEsc);
+    };
+  }, [isMenuOpen]);
+
   const displayedMessages = (filteredMessagesForCapture || messages).filter(msg => !msg.deletedBy || !msg.deletedBy[user.uid]);
   const partnerTypingRef = db.ref(`typingIndicators/${chatId}/${partner.uid}`);
   const partnerPresenceRef = db.ref(`presence/${partner.uid}`);
 
-  const chatBackgroundColor = profile.settings?.appearance?.chatBackgroundColor || '';
-  const messageBubbleColor = profile.settings?.appearance?.messageBubbleColor || '';
-  const receivedMessageBubbleColor = profile.settings?.appearance?.receivedMessageBubbleColor || '';
-
   useEffect(() => {
     // FIX: Use compat version of query.
     const messagesRef = db.ref(`messages/${chatId}`).orderByChild('ts').limitToLast(50);
+    const unreadRef = db.ref(`unreadCounts/${user.uid}/${chatId}`);
+    unreadRef.set(0);
+
     // FIX: Use compat version of onValue.
     const unsubscribeMessages = messagesRef.on('value', (snapshot) => {
       const data = snapshot.val() || {};
@@ -490,14 +535,11 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
       if (Object.keys(updates).length > 0) {
         // FIX: Use compat version of ref and update.
         db.ref().update(updates);
+        unreadRef.set(0);
       }
 
       setMessages(messageList);
     });
-
-    // FIX: Use compat version of ref and set.
-    const unreadRef = db.ref(`unreadCounts/${user.uid}/${chatId}`);
-    unreadRef.set(0);
 
     // FIX: Use compat version of onValue.
     const unsubscribeTyping = partnerTypingRef.on('value', (snapshot) => {
@@ -519,6 +561,10 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
       gameRef.off('value', unsubscribeGame);
       if (typingTimeoutRef.current) {
         clearTimeout(typingTimeoutRef.current);
+      }
+      if (gameEndTimeoutRef.current) {
+        clearTimeout(gameEndTimeoutRef.current);
+        gameEndTimeoutRef.current = null;
       }
       userTypingRef.set(false);
     };
@@ -641,9 +687,9 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
   };
 
   const handleMakeMove = async (index: number) => {
-    if (!game || game.turn !== user.uid || game.board[index] || game.status !== 'active') return;
+    if (!game || game.turn !== user.uid || game.board?.[index] || game.status !== 'active') return;
 
-    const newBoard = [...game.board];
+    const newBoard = Array.from({ length: 9 }, (_, i) => game.board?.[i] || '') as ('X' | 'O' | '')[];
     newBoard[index] = game.players[user.uid];
 
     const winnerInfo = checkWinner(newBoard);
@@ -664,12 +710,14 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
         status: finalStatus,
         winner: winnerUid,
         turn: '',
-        winningLine: winnerInfo.line,
+        ...(winnerInfo.line ? { winningLine: winnerInfo.line } : {}),
       };
       await gameRef.set(finalGame);
 
       // Announce result in chat and cleanup
-      setTimeout(async () => {
+      if (gameEndTimeoutRef.current) clearTimeout(gameEndTimeoutRef.current);
+      gameEndTimeoutRef.current = setTimeout(async () => {
+        const winnerUsername = winnerUid ? (winnerUid === user.uid ? profile.username : partner.username) : undefined;
         await db.ref(`messages/${chatId}`).push({
           from: 'system',
           to: 'all',
@@ -679,7 +727,7 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
           gameType: 'tictactoe',
           gameResult: {
             result: finalStatus === 'draw' ? 'draw' : 'win',
-            winnerUsername: winnerUid ? (winnerUid === user.uid ? profile.username : partner.username) : undefined
+            ...(winnerUsername ? { winnerUsername } : {}),
           }
         });
         await gameRef.remove();
@@ -711,7 +759,8 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
     };
     await gameRef.set(finalGame);
 
-    setTimeout(async () => {
+    if (gameEndTimeoutRef.current) clearTimeout(gameEndTimeoutRef.current);
+    gameEndTimeoutRef.current = setTimeout(async () => {
       await db.ref(`messages/${chatId}`).push({
         from: 'system',
         to: 'all',
@@ -901,7 +950,7 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
             </div>
             <button onClick={() => onStartCall(partner, 'voice')} aria-label={`Start voice call with ${partner.username}`} className="p-2 text-emerald-600 dark:text-emerald-400 hover:bg-white/45 dark:hover:bg-white/10 rounded-full"><PhoneIcon className="w-5 h-5" /></button>
             <button onClick={() => onStartCall(partner, 'video')} aria-label={`Start video call with ${partner.username}`} className="p-2 text-emerald-600 dark:text-emerald-400 hover:bg-white/45 dark:hover:bg-white/10 rounded-full"><VideoIcon className="w-5 h-5" /></button>
-            <div className="relative">
+            <div className="relative" ref={headerMenuRef}>
               <button onClick={() => setMenuOpen(!isMenuOpen)} aria-label="More options" aria-haspopup="true" aria-expanded={isMenuOpen} className="p-2 text-emerald-600 dark:text-emerald-400 hover:bg-white/45 dark:hover:bg-white/10 rounded-full"><MoreIcon className="w-5 h-5" /></button>
               {isMenuOpen && (
                 <div role="menu" aria-orientation="vertical" className="absolute right-0 mt-3 w-48 liquid-glass-card rounded-2xl py-1.5 z-40 animation-scale-in origin-top-right">
@@ -964,7 +1013,7 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
             })
           )}
           <div
-            className={`transition-all duration-300 ease-in-out transform ${isPartnerTyping ? 'opacity-100 translate-y-0 max-h-20' : 'opacity-0 -translate-y-2 max-h-0'}`}
+            className={`transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] transform ${isPartnerTyping ? 'opacity-100 translate-y-0 max-h-20' : 'opacity-0 -translate-y-2 max-h-0'}`}
             style={{ overflow: 'hidden' }}
           >
             <div className="flex justify-start py-1">
@@ -985,9 +1034,9 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
         {reportingMessage && <ReportModal message={reportingMessage} onClose={() => setReportingMessage(null)} onSubmit={handleReportSubmit} />}
 
 
-        <div className="absolute bottom-2.5 left-2.5 right-2.5 z-30 liquid-glass-pill rounded-3xl p-2 transition-all duration-200">
+        <div className="absolute bottom-2.5 left-2.5 right-2.5 z-30 liquid-glass-pill rounded-3xl p-2 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]">
           {replyingTo && (
-            <div role="status" className="flex justify-between items-center text-sm px-2 pb-2">
+            <div role="status" className="flex justify-between items-center text-sm px-2 pb-2 animation-fade-in-up">
               <div className="flex-1 flex items-center overflow-hidden border-l-4 border-emerald-500 dark:border-emerald-400 pl-2">
                 <div className="flex-1 overflow-hidden">
                   <p className="font-bold text-emerald-600 dark:text-emerald-400">Replying to {replyingTo.from === user.uid ? 'Yourself' : partner.username}</p>
@@ -1000,7 +1049,7 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ user, profile, partner, onBack,
             </div>
           )}
           {editingMessage && (
-            <div role="status" className="flex justify-between items-center text-sm text-gray-700 dark:text-gray-200 px-3 pb-2">
+            <div role="status" className="flex justify-between items-center text-sm text-gray-700 dark:text-gray-200 px-3 pb-2 animation-fade-in-up">
               <div className="flex items-center">
                 <PencilIcon className="w-4 h-4 mr-2" />
                 <span>Editing message</span>

@@ -445,16 +445,51 @@ const App: React.FC = () => {
   };
 
   const shellRef = useRef<HTMLDivElement>(null);
+  const pointerTargetRef = useRef({ x: 32, y: 18 });
+  const pointerCurrentRef = useRef({ x: 32, y: 18 });
+  const pointerRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pointerRafRef.current !== null) {
+        cancelAnimationFrame(pointerRafRef.current);
+      }
+    };
+  }, []);
 
   const handleShellPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const el = shellRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
-    const y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
-    el.style.setProperty('--lg-mx', `${x.toFixed(1)}%`);
-    el.style.setProperty('--lg-my', `${y.toFixed(1)}%`);
+    pointerTargetRef.current.x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+    pointerTargetRef.current.y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
+
+    if (pointerRafRef.current !== null) return;
+    const step = () => {
+      const node = shellRef.current;
+      if (!node) {
+        pointerRafRef.current = null;
+        return;
+      }
+      const cur = pointerCurrentRef.current;
+      const tgt = pointerTargetRef.current;
+      cur.x += (tgt.x - cur.x) * 0.14;
+      cur.y += (tgt.y - cur.y) * 0.14;
+      node.style.setProperty('--lg-mx', `${cur.x.toFixed(2)}%`);
+      node.style.setProperty('--lg-my', `${cur.y.toFixed(2)}%`);
+
+      if (Math.abs(tgt.x - cur.x) > 0.08 || Math.abs(tgt.y - cur.y) > 0.08) {
+        pointerRafRef.current = requestAnimationFrame(step);
+      } else {
+        pointerRafRef.current = null;
+      }
+    };
+    pointerRafRef.current = requestAnimationFrame(step);
   }, []);
+
+  const viewTransitionKey = currentNavigationState.view === 'chat'
+    ? `chat-${currentNavigationState.partner.uid}`
+    : currentNavigationState.view;
 
   return (
     <div className="liquid-viewport-bg flex items-center justify-center w-screen h-screen sm:p-4">
@@ -467,7 +502,7 @@ const App: React.FC = () => {
         <div className="pointer-events-none liquid-orb-b absolute top-1/4 -right-24 w-80 h-80 bg-emerald-400/35 dark:bg-indigo-500/32 blur-3xl" />
         <div className="pointer-events-none liquid-orb-c absolute -bottom-24 left-1/5 w-72 h-72 bg-rose-300/30 dark:bg-fuchsia-500/24 blur-3xl" />
         <div className="pointer-events-none absolute top-1/2 -left-12 w-56 h-56 rounded-full bg-amber-300/25 dark:bg-cyan-400/20 blur-3xl" />
-        <div className="relative z-10 flex-1 flex flex-col min-h-0">
+        <div key={viewTransitionKey} className="relative z-10 flex-1 flex flex-col min-h-0 animation-screen-enter">
           {renderContent()}
         </div>
       </div>

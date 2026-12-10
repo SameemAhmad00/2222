@@ -279,7 +279,7 @@ const ToggleSwitch: React.FC<ToggleSwitchProps> = ({ isOn, onToggle, disabled = 
       disabled={disabled}
     >
       <span
-        className={`inline-block w-4 h-4 transform bg-white rounded-full transition-transform duration-300 ease-in-out ${
+        className={`inline-block w-4 h-4 transform bg-white rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1.25,0.36,1)] ${
           isOn ? 'translate-x-6' : 'translate-x-1'
         }`}
       />
