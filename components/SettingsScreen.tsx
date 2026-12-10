@@ -1,0 +1,385 @@
+
+import React, { useState, useEffect } from 'react';
+// FIX: Use firebase v9 compat imports to resolve module errors.
+import firebase from 'firebase/compat/app';
+import { db } from '../services/firebase';
+import type { UserProfile } from '../types';
+import { BackIcon, LockIcon } from './Icons';
+import { useTheme } from '../contexts/ThemeContext';
+import ColorPicker from './ColorPicker';
+import { Modal } from './shared/Modals';
+
+// --- Components ---
+
+interface SettingsScreenProps {
+  // FIX: Use User type from firebase compat library.
+  user: firebase.User;
+  profile: UserProfile;
+  onBack: () => void;
+}
+
+const SettingsScreen: React.FC<SettingsScreenProps> = ({ user, profile, onBack }) => {
+  const { theme, toggleTheme } = useTheme();
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [localAppearance, setLocalAppearance] = useState({
+    messageBubbleColor: profile.settings?.appearance?.messageBubbleColor || '#22c55e',
+    receivedMessageBubbleColor: profile.settings?.appearance?.receivedMessageBubbleColor || '',
+    chatBackgroundColor: profile.settings?.appearance?.chatBackgroundColor || '',
+  });
+  const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    setLocalAppearance({
+      messageBubbleColor: profile.settings?.appearance?.messageBubbleColor || '#22c55e',
+      receivedMessageBubbleColor: profile.settings?.appearance?.receivedMessageBubbleColor || '',
+      chatBackgroundColor: profile.settings?.appearance?.chatBackgroundColor || '',
+    });
+  }, [profile.settings?.appearance]);
+
+  const hasChanges = 
+    localAppearance.messageBubbleColor !== (profile.settings?.appearance?.messageBubbleColor || '#22c55e') ||
+    localAppearance.receivedMessageBubbleColor !== (profile.settings?.appearance?.receivedMessageBubbleColor || '') ||
+    localAppearance.chatBackgroundColor !== (profile.settings?.appearance?.chatBackgroundColor || '');
+
+  const notificationSettings = {
+    enabled: profile.settings?.notifications?.enabled ?? true,
+    sound: profile.settings?.notifications?.sound ?? true,
+  };
+
+  const handleSettingChange = (key: 'enabled' | 'sound', value: boolean) => {
+    const updates: { [key: string]: any } = {};
+    updates[`users/${user.uid}/settings/notifications/${key}`] = value;
+    if (key === 'enabled' && !value) {
+      updates[`users/${user.uid}/settings/notifications/sound`] = false;
+    }
+    db.ref().update(updates);
+  };
+
+  const handleLocalAppearanceChange = (key: keyof typeof localAppearance, value: string) => {
+    setLocalAppearance(prev => ({ ...prev, [key]: value }));
+  };
+
+  const handleResetLocalAppearance = (key: keyof typeof localAppearance) => {
+    const defaults = {
+      messageBubbleColor: '#22c55e',
+      receivedMessageBubbleColor: '',
+      chatBackgroundColor: '',
+    };
+    setLocalAppearance(prev => ({ ...prev, [key]: defaults[key] }));
+  };
+
+  const handleDiscardChanges = () => {
+    setLocalAppearance({
+      messageBubbleColor: profile.settings?.appearance?.messageBubbleColor || '#22c55e',
+      receivedMessageBubbleColor: profile.settings?.appearance?.receivedMessageBubbleColor || '',
+      chatBackgroundColor: profile.settings?.appearance?.chatBackgroundColor || '',
+    });
+  };
+
+  const handleSaveAppearance = async () => {
+    setIsSaving(true);
+    try {
+      const updates: { [key: string]: any } = {};
+      updates[`users/${user.uid}/settings/appearance/messageBubbleColor`] = localAppearance.messageBubbleColor === '#22c55e' ? null : localAppearance.messageBubbleColor;
+      updates[`users/${user.uid}/settings/appearance/receivedMessageBubbleColor`] = localAppearance.receivedMessageBubbleColor || null;
+      updates[`users/${user.uid}/settings/appearance/chatBackgroundColor`] = localAppearance.chatBackgroundColor || null;
+      await db.ref().update(updates);
+    } catch (error) {
+      console.error("Error saving appearance:", error);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-full bg-transparent relative">
+      <header className="absolute top-3 left-3 right-3 liquid-glass-pill rounded-full text-gray-900 dark:text-gray-100 px-3 py-2 flex items-center z-20">
+        <button onClick={onBack} className="p-2 text-emerald-600 dark:text-emerald-400 hover:bg-white/45 dark:hover:bg-white/10 rounded-full">
+          <BackIcon className="w-5 h-5" />
+        </button>
+        <h2 className="font-bold text-lg ml-2.5">Settings</h2>
+      </header>
+
+      <main className="flex-1 overflow-y-auto pt-20 pb-8 px-4 text-gray-800 dark:text-gray-200 space-y-4">
+        <div className="liquid-glass-card rounded-3xl p-5">
+          <h3 className="font-bold text-lg mb-3 text-emerald-600 dark:text-emerald-400">Account</h3>
+          <ul className="divide-y divide-black/5 dark:divide-white/10">
+            <li className="flex justify-between items-center py-3">
+              <div>
+                <p className="font-semibold">Password</p>
+                <p className="text-sm text-gray-600 dark:text-gray-300">Change your account password.</p>
+              </div>
+              <button 
+                onClick={() => setIsPasswordModalOpen(true)}
+                className="px-4 py-2 liquid-glass-icon-btn hover:bg-white/60 dark:hover:bg-white/15 text-gray-800 dark:text-gray-100 text-sm font-semibold rounded-full transition-colors flex items-center"
+              >
+                <LockIcon className="w-4 h-4 mr-2" />
+                Change
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <div className="liquid-glass-card rounded-3xl p-5">
+          <h3 className="font-bold text-lg mb-3 text-emerald-600 dark:text-emerald-400">Notifications</h3>
+          <ul className="divide-y divide-black/5 dark:divide-white/10">
+            <SettingsItem
+              label="Enable Message Notifications"
+              description="Receive alerts for new messages."
+            >
+              <ToggleSwitch
+                isOn={notificationSettings.enabled}
+                onToggle={() => handleSettingChange('enabled', !notificationSettings.enabled)}
+              />
+            </SettingsItem>
+            <SettingsItem
+              label="Notification Sound"
+              description="Play a sound when a new message arrives."
+              disabled={!notificationSettings.enabled}
+            >
+              <ToggleSwitch
+                isOn={notificationSettings.sound}
+                onToggle={() => handleSettingChange('sound', !notificationSettings.sound)}
+                disabled={!notificationSettings.enabled}
+              />
+            </SettingsItem>
+          </ul>
+        </div>
+        
+        <div className="liquid-glass-card rounded-3xl p-5 space-y-5">
+          <div className="flex justify-between items-center">
+            <h3 className="font-bold text-lg text-emerald-600 dark:text-emerald-400">Appearance</h3>
+            <div className="flex items-center space-x-2">
+              <span className="text-xs text-gray-600 dark:text-gray-300 font-medium">Dark Mode</span>
+              <ToggleSwitch
+                isOn={theme === 'dark'}
+                onToggle={toggleTheme}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <ColorPicker
+              label="Sent Message Color"
+              color={localAppearance.messageBubbleColor}
+              onChange={(hex) => handleLocalAppearanceChange('messageBubbleColor', hex)}
+              onReset={() => handleResetLocalAppearance('messageBubbleColor')}
+              showReset={localAppearance.messageBubbleColor !== '#22c55e'}
+            />
+            <ColorPicker
+              label="Received Message Color"
+              color={localAppearance.receivedMessageBubbleColor || (theme === 'dark' ? '#374151' : '#ffffff')}
+              onChange={(hex) => handleLocalAppearanceChange('receivedMessageBubbleColor', hex)}
+              onReset={() => handleResetLocalAppearance('receivedMessageBubbleColor')}
+              showReset={localAppearance.receivedMessageBubbleColor !== ''}
+            />
+            <div className="md:col-span-2">
+              <ColorPicker
+                label="Chat Background Color"
+                color={localAppearance.chatBackgroundColor || (theme === 'dark' ? '#111827' : '#f3f4f6')}
+                onChange={(hex) => handleLocalAppearanceChange('chatBackgroundColor', hex)}
+                onReset={() => handleResetLocalAppearance('chatBackgroundColor')}
+                showReset={localAppearance.chatBackgroundColor !== ''}
+              />
+            </div>
+          </div>
+
+          <div className={`p-6 rounded-2xl overflow-hidden relative min-h-[180px] flex flex-col justify-center transition-all duration-300 ${!localAppearance.chatBackgroundColor ? 'liquid-glass' : 'border border-white/30'}`} style={localAppearance.chatBackgroundColor ? { backgroundColor: localAppearance.chatBackgroundColor } : {}}>
+            <h4 className="absolute top-3 left-4 text-[10px] font-bold uppercase tracking-widest text-gray-500 dark:text-gray-400">Live Preview</h4>
+            <div className="space-y-4">
+              <div className="flex justify-start">
+                <div 
+                  className={`px-4 py-2 rounded-2xl rounded-bl-sm text-sm max-w-[85%] liquid-glass-bubble-other ${localAppearance.receivedMessageBubbleColor ? 'text-white' : 'text-gray-900 dark:text-gray-100'}`}
+                  style={localAppearance.receivedMessageBubbleColor ? { backgroundColor: localAppearance.receivedMessageBubbleColor } : {}}
+                >
+                  Hey! How do you like this new look?
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <div 
+                  className={`px-4 py-2 rounded-2xl rounded-br-sm text-sm max-w-[85%] liquid-glass-bubble-own ${localAppearance.messageBubbleColor ? 'text-white' : 'text-gray-900 dark:text-gray-100'}`}
+                  style={localAppearance.messageBubbleColor ? { backgroundColor: localAppearance.messageBubbleColor } : {}}
+                >
+                  It looks amazing! I love the Liquid Glass finish.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {hasChanges && (
+            <div className="flex items-center justify-end space-x-3 pt-4 border-t border-black/5 dark:border-white/10">
+              <button
+                onClick={handleDiscardChanges}
+                disabled={isSaving}
+                className="px-4 py-2 text-sm font-bold text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white rounded-full hover:bg-white/40 dark:hover:bg-white/10 transition-colors"
+              >
+                Discard
+              </button>
+              <button
+                onClick={handleSaveAppearance}
+                disabled={isSaving}
+                className="px-6 py-2 bg-emerald-500/90 hover:bg-emerald-500 liquid-glass-btn text-white text-sm font-bold rounded-full transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center"
+              >
+                {isSaving ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin mr-2"></div>
+                    Saving...
+                  </>
+                ) : 'Save Changes'}
+              </button>
+            </div>
+          )}
+        </div>
+      </main>
+
+      {isPasswordModalOpen && (
+        <ChangePasswordModal user={user} onClose={() => setIsPasswordModalOpen(false)} />
+      )}
+    </div>
+  );
+};
+
+interface SettingsItemProps {
+  label: string;
+  description: string;
+  disabled?: boolean;
+  children: React.ReactNode;
+}
+
+const SettingsItem: React.FC<SettingsItemProps> = ({ label, description, disabled, children }) => (
+  <li className={`flex justify-between items-center py-4 ${disabled ? 'opacity-50' : ''}`}>
+    <div>
+      <p className="font-semibold">{label}</p>
+      <p className="text-sm text-gray-500 dark:text-gray-400">{description}</p>
+    </div>
+    {children}
+  </li>
+);
+
+interface ToggleSwitchProps {
+  isOn: boolean;
+  onToggle: () => void;
+  disabled?: boolean;
+}
+
+const ToggleSwitch: React.FC<ToggleSwitchProps> = ({ isOn, onToggle, disabled = false }) => {
+  const handleToggle = () => {
+    if (!disabled) {
+      onToggle();
+    }
+  };
+
+  return (
+    <button
+      onClick={handleToggle}
+      className={`relative inline-flex items-center h-6 rounded-full w-11 transition-colors duration-300 ease-in-out ${
+        isOn ? 'bg-green-500' : 'bg-gray-300 dark:bg-gray-600'
+      } ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+      aria-pressed={isOn}
+      disabled={disabled}
+    >
+      <span
+        className={`inline-block w-4 h-4 transform bg-white rounded-full transition-transform duration-300 ease-in-out ${
+          isOn ? 'translate-x-6' : 'translate-x-1'
+        }`}
+      />
+    </button>
+  );
+};
+
+const ChangePasswordModal: React.FC<{ user: firebase.User; onClose: () => void }> = ({ user, onClose }) => {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [success, setSuccess] = useState(false);
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword !== confirmPassword) {
+      setError("New passwords don't match.");
+      return;
+    }
+    if (newPassword.length < 6) {
+      setError("Password must be at least 6 characters.");
+      return;
+    }
+    if (!user.email) {
+      setError("User email not found.");
+      return;
+    }
+
+    setLoading(true);
+    setError('');
+
+    try {
+      const credential = firebase.auth.EmailAuthProvider.credential(user.email, currentPassword);
+      await user.reauthenticateWithCredential(credential);
+      await user.updatePassword(newPassword);
+      setSuccess(true);
+      setTimeout(onClose, 2000);
+    } catch (err: any) {
+      setError(err.message.replace('Firebase: ', ''));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (success) {
+    return (
+      <Modal title="Change Password" onClose={onClose}>
+        <div className="text-center p-4">
+          <div className="text-green-500 text-4xl mb-4">✓</div>
+          <p className="text-gray-800 dark:text-gray-200 font-semibold">Password changed successfully!</p>
+        </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal title="Change Password" onClose={onClose}>
+      <form onSubmit={handleChangePassword} className="space-y-4">
+        <div>
+          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Current Password</label>
+          <input
+            type="password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            className="mt-1 block w-full p-2.5 liquid-glass-input rounded-2xl focus:ring-2 focus:ring-emerald-400 outline-none text-gray-900 dark:text-white"
+            required
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">New Password</label>
+          <input
+            type="password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            className="mt-1 block w-full p-2.5 liquid-glass-input rounded-2xl focus:ring-2 focus:ring-emerald-400 outline-none text-gray-900 dark:text-white"
+            required
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Confirm New Password</label>
+          <input
+            type="password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            className="mt-1 block w-full p-2.5 liquid-glass-input rounded-2xl focus:ring-2 focus:ring-emerald-400 outline-none text-gray-900 dark:text-white"
+            required
+          />
+        </div>
+        {error && <p className="text-red-500 text-sm text-center">{error}</p>}
+        <div className="mt-6 flex justify-end space-x-2">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-emerald-600 dark:text-emerald-400 rounded-full hover:bg-white/40 dark:hover:bg-white/10 font-semibold">Cancel</button>
+          <button type="submit" disabled={loading} className="px-5 py-2 bg-emerald-500/90 liquid-glass-btn text-white rounded-full hover:bg-emerald-500 font-semibold disabled:opacity-50">
+            {loading ? 'Updating...' : 'Update Password'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+};
+
+export default SettingsScreen;
